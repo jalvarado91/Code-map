@@ -1,0 +1,320 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #0d1117;
+  --surface: #161b22;
+  --border: #30363d;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #58a6ff;
+  --added-bg: #0d4429;
+  --added-fg: #56d364;
+  --removed-bg: #3d0d12;
+  --removed-fg: #f85149;
+  --btn: #21262d;
+  --btn-hover: #30363d;
+  --annotation-bg: #1c2128;
+  --annotation-fg: #e3b341;
+  --hunk-bg: #161b40;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+  overflow: hidden;
+  font-size: 14px;
+}
+
+#app { display: flex; flex-direction: column; height: 100vh; }
+
+/* Header */
+#header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+  gap: 16px;
+}
+
+.pr-info {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.pr-ref {
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pr-ref:hover { text-decoration: underline; }
+
+.pr-title {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pr-stats {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.level-badge {
+  background: var(--btn);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 3px 14px;
+  font-size: 12px;
+  color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Layout */
+#layout { display: flex; flex: 1; overflow: hidden; }
+
+/* File nav */
+#fileNav {
+  width: 220px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  flex-shrink: 0;
+  padding: 8px 0;
+}
+#fileNav.hidden { display: none; }
+
+.nav-file {
+  display: block;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-file:hover { background: var(--btn); color: var(--text); }
+.nav-file.active { color: var(--accent); }
+
+/* Content */
+#content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+  transition: opacity 0.12s ease;
+}
+#content.fading { opacity: 0; }
+
+/* Zoom panel */
+#zoomPanel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 10px;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.zoom-btn {
+  width: 34px;
+  height: 34px;
+  background: var(--btn);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 18px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  transition: background 0.1s, border-color 0.1s;
+}
+.zoom-btn:hover:not(:disabled) { background: var(--btn-hover); border-color: var(--accent); }
+.zoom-btn:disabled { opacity: 0.3; cursor: default; }
+
+#levelDots { display: flex; flex-direction: column; gap: 7px; padding: 4px 0; }
+
+.level-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+  cursor: pointer;
+  transition: background 0.15s, transform 0.15s;
+}
+.level-dot.active { background: var(--accent); transform: scale(1.5); }
+.level-dot:hover:not(.active) { background: var(--muted); }
+
+/* ── Level 1: Overview ── */
+.level-overview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  max-width: 1100px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 18px 20px;
+}
+
+.card-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+
+.summary-text { line-height: 1.65; }
+
+/* ── Level 2: File Map ── */
+.filemap-table { width: 100%; border-collapse: collapse; max-width: 1000px; }
+
+.filemap-table th {
+  text-align: left;
+  padding: 7px 12px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.filemap-row { border-bottom: 1px solid var(--border); }
+.filemap-row:hover { background: var(--surface); }
+.filemap-row td { padding: 9px 12px; vertical-align: middle; }
+
+.role-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.role-feature  { background: #0d4429; color: #56d364; }
+.role-fix      { background: #3d1c02; color: #ffa657; }
+.role-refactor { background: #12261e; color: #39d353; }
+.role-test     { background: #271c4f; color: #a371f7; }
+.role-config   { background: #1a1a2e; color: #79c0ff; }
+.role-docs     { background: #2b1d0e; color: #e3b341; }
+.role-other    { background: var(--btn); color: var(--muted); }
+
+.file-path-cell {
+  font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 12px;
+  color: var(--accent);
+}
+.file-desc-cell { color: var(--muted); font-size: 13px; }
+
+/* ── Levels 3+4: file sections ── */
+.file-section {
+  margin-bottom: 28px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.file-header {
+  font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 12px;
+  padding: 9px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--accent);
+}
+
+/* Level 3 */
+.pseudocode-block {
+  padding: 16px;
+  font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Level 4 */
+.hunk { border-bottom: 1px solid var(--border); }
+.hunk:last-child { border-bottom: none; }
+
+.hunk-header-bar {
+  font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 12px;
+  padding: 5px 16px;
+  background: var(--hunk-bg);
+  color: var(--muted);
+}
+
+.diff-lines {
+  font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-x: auto;
+  display: block;
+}
+
+.diff-line { display: block; padding: 1px 16px; white-space: pre; }
+.diff-line.added   { background: var(--added-bg);   color: var(--added-fg); }
+.diff-line.removed { background: var(--removed-bg); color: var(--removed-fg); }
+.diff-line.context { color: var(--muted); }
+.diff-line.hunk-marker { background: var(--hunk-bg); color: var(--muted); }
+
+.annotation-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--annotation-bg);
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--annotation-fg);
+  line-height: 1.5;
+}
+.annotation-bar::before { content: '◆'; font-size: 9px; margin-top: 3px; flex-shrink: 0; }
+
+/* Level 5 */
+.raw-diff-container { max-width: 100%; }
+
+/* Not generated placeholder */
+.not-generated {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 280px;
+  color: var(--muted);
+  gap: 14px;
+  text-align: center;
+}
+.not-generated p { font-size: 15px; }
+.not-generated code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 8px 18px;
+  border-radius: 6px;
+  font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 13px;
+  color: var(--accent);
+}
