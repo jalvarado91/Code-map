@@ -1,21 +1,15 @@
 import { mkdir, writeFile, readFile, copyFile, access } from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import Anthropic from '@anthropic-ai/sdk';
-import { fetchPR, type PRMeta } from './fetch-pr.js';
-import { generateOverview } from './levels/overview.js';
-import { generateFilemap } from './levels/filemap.js';
-import { generateDeep } from './levels/deep.js';
+import { execSync } from 'child_process';
+import { parseDiff } from './parse-diff.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const arg = process.argv[2];
-const forceLevelIdx = process.argv.indexOf('--force-level');
-const forceLevel = forceLevelIdx !== -1 ? parseInt(process.argv[forceLevelIdx + 1]) : -1;
-
 const match = arg?.match(/^([^/]+\/[^#]+)#(\d+)$/);
 if (!match) {
-  console.error('Usage: npm run generate -- <owner>/<repo>#<number> [--force-level <1-4>]');
+  console.error('Usage: npm run generate -- <owner>/<repo>#<number>');
   process.exit(1);
 }
 
@@ -26,28 +20,55 @@ const levelsDir = path.join(outDir, 'levels');
 const assetsDir = path.join(outDir, 'assets');
 
 async function fileExists(p: string): Promise<boolean> {
-  try {
-    await access(p);
-    return true;
-  } catch {
-    return false;
-  }
+  try { await access(p); return true; } catch { return false; }
 }
 
-async function readJSON<T>(p: string): Promise<T> {
-  return JSON.parse(await readFile(p, 'utf8')) as T;
-}
-
-async function needsGeneration(levelNum: number, filePath: string): Promise<boolean> {
-  return forceLevel === levelNum || !(await fileExists(filePath));
+async function readJSON<T>(p: string): Promise<T | null> {
+  try { return JSON.parse(await readFile(p, 'utf8')) as T; } catch { return null; }
 }
 
 function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export interface PRMeta {
+  title: string;
+  number: number;
+  repo: string;
+  author: string;
+  body: string;
+  files: string[];
+  additions: number;
+  deletions: number;
+}
+
+async function fetchPR(): Promise<{ meta: PRMeta; rawPatch: string }> {
+  console.log(`Fetching PR #${prNumber} from ${repo}...`);
+
+  const viewJson = execSync(
+    `gh pr view ${prNumber} --repo ${repo} --json title,number,author,body,files,additions,deletions`,
+    { encoding: 'utf8' }
+  );
+  const raw = JSON.parse(viewJson);
+  const meta: PRMeta = {
+    title: raw.title,
+    number: raw.number,
+    repo,
+    author: raw.author.login,
+    body: raw.body ?? '',
+    files: (raw.files ?? []).map((f: { path: string }) => f.path),
+    additions: raw.additions ?? 0,
+    deletions: raw.deletions ?? 0,
+  };
+
+  const rawPatch = execSync(`gh pr diff ${prNumber} --repo ${repo}`, {
+    encoding: 'utf8',
+    maxBuffer: 50 * 1024 * 1024,
+  });
+
+  await writeFile(path.join(outDir, 'meta.json'), JSON.stringify(meta, null, 2));
+  await writeFile(path.join(outDir, 'raw.patch'), rawPatch);
+  return { meta, rawPatch };
 }
 
 function buildHtml(meta: PRMeta, levels: Record<number, unknown>): string {
@@ -90,16 +111,8 @@ window.PR_LEVELS = ${JSON.stringify(levels)};
 }
 
 async function main() {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    console.error('Error: ANTHROPIC_API_KEY is not set.');
-    process.exit(1);
-  }
-
   await mkdir(levelsDir, { recursive: true });
   await mkdir(assetsDir, { recursive: true });
-
-  const client = new Anthropic();
-  const levels: Record<number, unknown> = {};
 
   // Fetch PR data (cached after first run)
   const metaPath = path.join(outDir, 'meta.json');
@@ -109,56 +122,45 @@ async function main() {
 
   if (await fileExists(metaPath) && await fileExists(patchPath)) {
     console.log('Using cached PR data.');
-    meta = await readJSON<PRMeta>(metaPath);
+    meta = JSON.parse(await readFile(metaPath, 'utf8'));
     rawPatch = await readFile(patchPath, 'utf8');
   } else {
-    ({ meta, rawPatch } = await fetchPR(repo, prNumber, outDir));
+    ({ meta, rawPatch } = await fetchPR());
   }
 
-  // Level 1: Overview
-  const l1Path = path.join(levelsDir, '1-overview.json');
-  if (await needsGeneration(1, l1Path)) {
-    console.log('Generating level 1 (Overview)...');
-    const l1 = await generateOverview(client, meta, rawPatch);
-    await writeFile(l1Path, JSON.stringify(l1, null, 2));
-    levels[1] = l1;
-  } else {
-    console.log('Level 1 cached.');
-    levels[1] = await readJSON(l1Path);
+  // Read whatever level JSONs exist — Claude writes these via its Write tool
+  const levels: Record<number, unknown> = {};
+
+  const l1 = await readJSON(path.join(levelsDir, '1-overview.json'));
+  if (l1) levels[1] = l1;
+
+  const l2 = await readJSON(path.join(levelsDir, '2-filemap.json'));
+  if (l2) levels[2] = l2;
+
+  const l3 = await readJSON(path.join(levelsDir, '3-pseudocode.json'));
+  if (l3) levels[3] = l3;
+
+  // Level 4: merge annotations with actual diff content from raw.patch
+  const l4 = await readJSON<{
+    files: Array<{ path: string; hunks: Array<{ header: string; annotation: string }> }>;
+  }>(path.join(levelsDir, '4-annotated.json'));
+  if (l4) {
+    const fileDiffs = parseDiff(rawPatch);
+    levels[4] = {
+      files: l4.files.map((f) => {
+        const fd = fileDiffs.find((d) => d.path === f.path);
+        return {
+          path: f.path,
+          hunks: f.hunks.map((h) => ({
+            ...h,
+            diff: fd?.hunks.find((rh) => rh.header === h.header)?.lines.join('\n') ?? '',
+          })),
+        };
+      }),
+    };
   }
 
-  // Level 2: File map
-  const l2Path = path.join(levelsDir, '2-filemap.json');
-  if (await needsGeneration(2, l2Path)) {
-    console.log('Generating level 2 (File Map)...');
-    const l2 = await generateFilemap(client, meta, rawPatch);
-    await writeFile(l2Path, JSON.stringify(l2, null, 2));
-    levels[2] = l2;
-  } else {
-    console.log('Level 2 cached.');
-    levels[2] = await readJSON(l2Path);
-  }
-
-  // Levels 3+4: Pseudocode + Annotated (one Claude call per file, results split)
-  const l3Path = path.join(levelsDir, '3-pseudocode.json');
-  const l4Path = path.join(levelsDir, '4-annotated.json');
-  const needL3 = await needsGeneration(3, l3Path);
-  const needL4 = await needsGeneration(4, l4Path);
-
-  if (needL3 || needL4) {
-    console.log('Generating levels 3+4 (Pseudocode + Annotated Diff)...');
-    const { pseudocode, annotated } = await generateDeep(client, meta, rawPatch);
-    await writeFile(l3Path, JSON.stringify(pseudocode, null, 2));
-    await writeFile(l4Path, JSON.stringify(annotated, null, 2));
-    levels[3] = pseudocode;
-    levels[4] = annotated;
-  } else {
-    console.log('Levels 3+4 cached.');
-    levels[3] = await readJSON(l3Path);
-    levels[4] = await readJSON(l4Path);
-  }
-
-  // Level 5: raw diff — always included, no Claude call
+  // Level 5: raw diff — always present, no generation needed
   levels[5] = { diff: rawPatch };
 
   // Copy viewer assets
@@ -166,13 +168,11 @@ async function main() {
   await copyFile(path.join(viewerDir, 'viewer.js'), path.join(assetsDir, 'viewer.js'));
   await copyFile(path.join(viewerDir, 'viewer.css'), path.join(assetsDir, 'viewer.css'));
 
-  // Write index.html with all level data inlined
   await writeFile(path.join(outDir, 'index.html'), buildHtml(meta, levels));
 
-  console.log(`\nDone! Open with:\n  open ${outDir}/index.html\n`);
+  const generated = Object.keys(levels).map(Number).sort();
+  console.log(`\nLevels available: ${generated.join(', ')} / 5`);
+  console.log(`Open with:\n  open ${outDir}/index.html\n`);
 }
 
-main().catch((e) => {
-  console.error(e.message);
-  process.exit(1);
-});
+main().catch((e) => { console.error(e.message); process.exit(1); });

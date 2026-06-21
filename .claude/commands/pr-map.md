@@ -1,48 +1,111 @@
 Generate a PR map — a multi-level zoom viewer for a GitHub pull request.
 
 ## Usage
-
-```
 /pr-map <owner>/<repo>#<number>
-```
-
-Example: `/pr-map jalvarado91/code-map#42`
-
-## What it does
-
-Fetches the PR diff with `gh`, generates 5 zoom levels using Claude, and
-writes a local HTML viewer to `output/pr-<slug>/index.html`.
 
 ## Steps
 
-1. Verify prerequisites:
-   - `gh auth status` — must be authenticated
-   - `echo $ANTHROPIC_API_KEY` — must be set
-   - Run `npm install` if `node_modules/` is missing
+Parse `$ARGUMENTS` to extract:
+- `REPO` — the `owner/repo` part
+- `PR_NUM` — the number
+- `SLUG` — `owner-repo-PR_NUM` (replace `/` with `-`)
+- `OUT` — `output/pr-SLUG`
+- `LEVELS` — `output/pr-SLUG/levels`
 
-2. Run the generator:
-   ```
-   npm run generate -- $ARGUMENTS
-   ```
-   Replace `$ARGUMENTS` with the PR ref the user provided (e.g. `jalvarado91/code-map#42`).
+---
 
-3. Open the output file printed at the end.
+### 1. Fetch PR data
 
-## Zoom levels
-
-| Level | Name | Content |
-|-------|------|---------|
-| 1 | Overview | 2–3 sentence summary + Mermaid architecture diagram |
-| 2 | File Map | Table of changed files with role and one-line description |
-| 3 | Pseudocode | Per-file pseudocode of what changed |
-| 4 | Annotated Diff | Diff hunks with inline AI explanations |
-| 5 | Raw Diff | Standard colorized diff |
-
-Levels 1–4 are **cached** after first run in `output/pr-<slug>/levels/`.
-Level 5 is always the raw patch — no Claude call needed.
-
-## Regenerating a specific level
-
+Run:
 ```
-npm run generate -- <owner>/<repo>#<number> --force-level <1-4>
+npm run generate -- REPO#PR_NUM
+```
+
+This fetches the diff (cached after first run) and builds whatever HTML exists.
+Read `OUT/raw.patch` and `OUT/meta.json`.
+
+---
+
+### 2. Generate missing levels
+
+For each level, check if the JSON file exists. Skip if it does. If not, generate the
+content based on the diff and meta, then write the file.
+
+---
+
+**Level 1** → `LEVELS/1-overview.json`
+
+Read the whole diff and PR description. Produce:
+```json
+{
+  "summary": "2–3 sentences: what does this PR do and why",
+  "diagram": "a valid Mermaid flowchart or graph showing key components/flows changed"
+}
+```
+
+---
+
+**Level 2** → `LEVELS/2-filemap.json`
+
+For every file in the diff:
+```json
+{
+  "files": [
+    {
+      "path": "src/foo.ts",
+      "description": "one sentence: what changed and why",
+      "role": "feature|fix|refactor|test|config|docs|other"
+    }
+  ]
+}
+```
+
+---
+
+**Level 3** → `LEVELS/3-pseudocode.json`
+
+For every file, write pseudocode or structured prose describing *what changed*
+(not what the whole file does — just the delta):
+```json
+{
+  "files": [
+    { "path": "src/foo.ts", "pseudocode": "structured prose of the changes" }
+  ]
+}
+```
+
+---
+
+**Level 4** → `LEVELS/4-annotated.json`
+
+For every file and every hunk, write one-sentence annotations.
+Do NOT reproduce the diff lines — the build script injects those from raw.patch.
+Match hunk headers exactly as they appear in the diff.
+```json
+{
+  "files": [
+    {
+      "path": "src/foo.ts",
+      "hunks": [
+        { "header": "@@ -10,5 +10,8 @@ context", "annotation": "one sentence" }
+      ]
+    }
+  ]
+}
+```
+
+---
+
+### 3. Build the viewer
+
+Run again to pick up all generated levels and rebuild index.html:
+```
+npm run generate -- REPO#PR_NUM
+```
+
+### 4. Done
+
+Tell the user:
+```
+open OUT/index.html
 ```
